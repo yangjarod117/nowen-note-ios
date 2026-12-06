@@ -1,0 +1,137 @@
+name: Build unsigned IPA
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 官方版本 tag，留空取最新 Release
+        required: false
+        type: string
+      force:
+        description: 已有同名 Release 也重新编译
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: cropflre/nowen-note
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE" != "true" ]] && gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "$TAG 已编译过，跳过"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  ios:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ needs.check.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          VERSION="${VERSION%%-*}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Capacitor sync iOS
+        working-directory: frontend
+        run: npx cap sync ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: frontend/ios/App
+        run: pod install --repo-update
+
+      - name: Build & Archive (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace frontend/ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            MARKETING_VERSION="$VERSION" \
+            archive
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT/Payload"
+          cp -R "$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app" "$OUT/Payload/"
+          cd "$OUT"
+          IPA="NowenNote-$VERSION-unsigned.ipa"
+          zip -qry "$IPA" Payload
+          echo "IPA=$OUT/$IPA" >> "$GITHUB_ENV"
+          ls -lh "$IPA"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          NOTES="未签名 IPA，自行签名后安装。源码：https://github.com/$UPSTREAM/tree/$SHA （$TAG，GPL-3.0）"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$IPA" -R "$GITHUB_REPOSITORY" --title "Nowen Note $TAG (iOS unsigned)" --notes "$NOTES"
+          fi
