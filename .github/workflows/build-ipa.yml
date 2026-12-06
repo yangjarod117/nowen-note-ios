@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
-          NOTES="未签名 IPA，自行签名后安装。源码：https://github.com/$UPSTREAM/tree/$SHA （$TAG，GPL-3.0）"
+          NOTES="未签名 IPA，自行签名后安装。源码：https://github.com/${UPSTREAM}/tree/${SHA} （${TAG}，GPL-3.0）"
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$IPA" --clobber -R "$GITHUB_REPOSITORY"
           else
