@@ -84,6 +84,15 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Patch iOS wording
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          F=src/components/QuickLoginEnrollDialog.tsx
+          grep -q "Android Keystore" "$F"
+          sed -i '' 's/登录凭证使用 Android Keystore 加密保存在本机/登录凭证加密保存在本机系统钥匙串/' "$F"
+          ! grep -q "Android Keystore" "$F"
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
@@ -91,6 +100,14 @@ jobs:
       - name: Capacitor sync iOS
         working-directory: frontend
         run: npx cap sync ios
+
+      - name: Add Face ID usage description
+        run: |
+          set -euo pipefail
+          P=frontend/ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Delete :NSFaceIDUsageDescription" "$P" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 使用面容 ID 快速登录 Nowen Note" "$P"
+          /usr/libexec/PlistBuddy -c "Print :NSFaceIDUsageDescription" "$P"
 
       - name: Install CocoaPods dependencies
         working-directory: frontend/ios/App
