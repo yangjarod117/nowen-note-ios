@@ -92,6 +92,10 @@ jobs:
           grep -q "Android Keystore" "$F"
           sed -i '' 's/登录凭证使用 Android Keystore 加密保存在本机/登录凭证加密保存在本机系统钥匙串/' "$F"
           ! grep -q "Android Keystore" "$F"
+          R=src/lib/useNoteSyncReceipt.ts
+          grep -q '      if (isAndroidNativeRuntime()) {' "$R"
+          sed -i '' 's/      if (isAndroidNativeRuntime()) {/      if (isAndroidNativeRuntime() || (window as { Capacitor?: { getPlatform?: () => string } }).Capacitor?.getPlatform?.() === "ios") {/' "$R"
+          grep -q 'getPlatform?.() === "ios"' "$R"
 
       - name: Build frontend
         working-directory: frontend
