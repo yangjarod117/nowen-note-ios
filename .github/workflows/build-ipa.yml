@@ -55,6 +55,7 @@ jobs:
     timeout-minutes: 90
     env:
       TAG: ${{ needs.check.outputs.tag }}
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
         with:
